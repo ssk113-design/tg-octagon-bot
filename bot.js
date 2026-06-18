@@ -3,13 +3,15 @@ if (TelegramBot.default) {
     TelegramBot = TelegramBot.default;
 }
 const mysql = require('mysql2/promise');
+const cron = require('node-cron'); // Добавили модуль для таймера
+
 const token = '8957971558:AAEaDLGM_dsMjWfhkkoI4CGMPG4STOWKuXU';
 const bot = new TelegramBot(token, { polling: true });
 const dbConfig = {
     host: 'localhost',
     user: 'root',
     password: '', 
-    database: 'ChatBotTests'
+    database: 'ChatBotTests' // Оставил твою базу данных
 };
 
 const pool = mysql.createPool(dbConfig);
@@ -126,4 +128,47 @@ bot.onText(/^!webscr(?:\s+(.+))?$/, (msg, match) => {
         .catch((error) => {
             console.error(error);
         });
+});
+
+// ЗАДАЧА 5  Активность и Таймер на 13:00
+
+bot.on('message', async (msg) => {
+    if (!msg.from || msg.from.is_bot) return;
+
+    const userId = msg.from.id;
+    const currentDate = new Date();
+
+    try {
+        const sql = `
+            INSERT INTO Users (id, lastMessage) 
+            VALUES (?, ?) 
+            ON DUPLICATE KEY UPDATE lastMessage = ?
+        `;
+        await pool.execute(sql, [userId, currentDate, currentDate]);
+    } catch (error) {
+        console.error(error);
+    }
+});
+
+cron.schedule('0 13 * * *', async () => {
+    try {
+        const [inactiveUsers] = await pool.execute(
+            'SELECT id FROM Users WHERE lastMessage < NOW() - INTERVAL 2 DAY'
+        );
+
+        for (const user of inactiveUsers) {
+            const [items] = await pool.execute('SELECT * FROM items ORDER BY RAND() LIMIT 1');
+            
+            if (items.length > 0) {
+                const item = items[0];
+                await bot.sendMessage(user.id, `(${item.id}) - ${item.name}: ${item.desc}`)
+                    .catch(err => console.error(`Ошибка отправки пользователю ${user.id}:`, err.message));
+            }
+        }
+    } catch (error) {
+        console.error(error);
+    }
+}, {
+    scheduled: true,
+    timezone: "Europe/Moscow"
 });
